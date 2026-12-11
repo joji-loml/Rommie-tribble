@@ -71,20 +71,73 @@ const PRE={
 
 /* ===== 狀態 ===== */
 const LS={g(k){try{return localStorage.getItem(k)}catch(e){return this.m[k]||null}},s(k,v){try{localStorage.setItem(k,v)}catch(e){this.m[k]=v}},d(k){try{localStorage.removeItem(k)}catch(e){delete this.m[k]}},m:{}};
-let DB;try{DB=JSON.parse(LS.g('rp')||'{"rooms":{}}')}catch(e){DB={rooms:{}}}
-if(!DB||!DB.rooms)DB={rooms:{}};
-let step=DB.step||1,tab='create',demo=false,signAs=null;
-const save=()=>{DB.step=step;LS.s('rp',JSON.stringify(DB))};
-const R=()=>DB.rooms[DB.cur];
-const ME=()=>R().members.find(m=>m.name===DB.me);
+let DB={cur:null,me:null,step:1,base:null};
+try{Object.assign(DB,JSON.parse(LS.g('rp2')||'{}'))}catch(e){}
+let step=DB.step||1,tab='create',demo=false,signAs=null,ROOM=null,ONLINE=null,lastW=0,lastJ='',pend=null,mineObj=null,padDirty=false,netErr='';
+const save=()=>{DB.step=step;LS.s('rp2',JSON.stringify({cur:DB.cur,me:DB.me,step:DB.step,base:DB.base}))};
+const R=()=>ROOM;
+const ME=()=>ROOM.members.find(m=>m.name===DB.me);
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const toast=t=>{const e=$('#toast');e.textContent=t;e.style.opacity=1;setTimeout(()=>e.style.opacity=0,1800)};
+const toast=t=>{const e=$('#toast');e.textContent=t;e.style.opacity=1;setTimeout(()=>e.style.opacity=0,2200)};
 const keep=()=>{const y=scrollY;render();scrollTo(0,y)};
 const defAns=()=>{const a={};F.forEach(f=>a[f.id]=f.t==='r'?f.def:null);return a};
-const newMem=n=>({name:n,a:defAns(),n:{},mines:[],txt:'',done:false});
-const roomOK=()=>!!(DB.cur&&R());
+const newMem=n=>({name:n,a:defAns(),n:{},mines:[],txt:'',done:false,t:Date.now()});
+const cleanName=s=>s.replace(/[.$#\[\]\/\s]/g,'').slice(0,12);
+const roomOK=()=>!!(ROOM&&ROOM.members.some(m=>m.name===DB.me));
 const done=()=>R().members.filter(m=>m.done);
+
+/* ===== Firebase Realtime Database（REST） ===== */
+const CANDS=['https://rommie-b3ad4-default-rtdb.firebaseio.com','https://rommie-b3ad4-default-rtdb.asia-southeast1.firebasedatabase.app','https://rommie-b3ad4-default-rtdb.europe-west1.firebasedatabase.app'];
+async function probe(){
+  const list=DB.base?[DB.base]:CANDS;let auth=null;
+  for(const c of list){try{const r=await fetch(c+'/rooms/__ping.json');if(r.ok){DB.base=c;netErr='';ONLINE=true;save();return true}if(r.status===401||r.status===403)auth=c}catch(e){}}
+  ONLINE=false;if(auth){DB.base=auth;netErr='rules'}else{DB.base=null;netErr='url'}return false;
+}
+async function fb(path,method,body){
+  if(!DB.base&&!(await probe()))throw new Error(netErr);
+  if(method&&method!=='GET')lastW=Date.now();
+  const o={method:method||'GET'};if(body!==undefined){o.headers={'Content-Type':'application/json'};o.body=JSON.stringify(body)}
+  const r=await fetch(DB.base+'/'+path+'.json',o);
+  if(!r.ok){ONLINE=false;if(r.status===401||r.status===403)netErr='rules';throw new Error('HTTP '+r.status)}
+  ONLINE=true;return r.json();
+}
+const errToast=e=>{updStatus();toast(netErr==='rules'?'資料庫規則不允許讀寫，請看首頁提示':netErr==='url'?'找不到 Firebase 資料庫網址':'連線失敗，請檢查網路');render()};
+function norm(raw,code){
+  if(!raw)return null;
+  const ms=Object.values(raw.members||{}).map(m=>({name:m.name,a:m.a||{},n:m.n||{},mines:Object.values(m.mines||{}),txt:m.txt||'',done:!!m.done,t:m.t||0})).sort((x,y)=>x.t-y.t);
+  ms.forEach(m=>F.forEach(f=>{if(m.a[f.id]==null)m.a[f.id]=f.t==='r'?f.def:null}));
+  const cus={};Object.entries(raw.cus||{}).forEach(([f,o])=>cus[f]=Object.entries(o).map(([k,t])=>({id:'c'+k,t})));
+  return{name:raw.name,size:raw.size,code,members:ms,votes:raw.votes||{},fin:raw.fin||{},cus,sigs:raw.sigs||{}};
+}
+function applyRoom(raw,code){
+  const r=norm(raw,code);if(!r)return;
+  if(pend&&mineObj){const i=r.members.findIndex(m=>m.name===mineObj.name);if(i>=0)r.members[i]=mineObj}
+  ROOM=r;
+}
+async function pull(force){
+  if(!DB.cur)return;
+  if(force!==true&&Date.now()-lastW<1500)return;
+  try{
+    const raw=await fb('rooms/'+DB.cur);
+    if(!raw){ROOM=null;DB.cur=null;step=1;lastJ='';save();toast('這個房間已不存在');render();return}
+    const j=JSON.stringify(raw);if(j===lastJ&&ROOM){updStatus();return}
+    lastJ=j;applyRoom(raw,DB.cur);soft();
+  }catch(e){updStatus()}
+}
+const statusTxt=()=>ONLINE===true?'🟢 即時同步中':ONLINE===false?'🔴 離線':'⚪ 連線中…';
+const updStatus=()=>{const e=document.getElementById('st');if(e)e.textContent=statusTxt()};
+const syncHtml=()=>roomOK()?'室友進度：'+R().members.map(m=>`<span class="tag mr-1">${esc(m.name)} ${m.done?'✓已送出':'填寫中'}</span>`).join(''):'';
+function soft(){
+  if(step===2){const e=document.getElementById('sync');if(e)e.innerHTML=syncHtml();updStatus();return}
+  if(step===5&&padDirty){updStatus();return}
+  render();
+}
+function edit(fn){const m=ME();fn(m);mineObj=m;clearTimeout(pend);pend=setTimeout(flush,600);lastW=Date.now();save()}
+async function flush(){
+  clearTimeout(pend);pend=null;const m=mineObj;if(!m)return;
+  try{await fb(`rooms/${R().code}/members/${m.name}`,'PUT',m)}catch(e){errToast(e)}
+}
 
 /* ===== 比對引擎 ===== */
 function analyze(){
@@ -105,7 +158,7 @@ function options(f){
     [mid,Math.min(...vs),Math.max(...vs)].filter((v,i,a)=>a.indexOf(v)===i).forEach((v,i)=>o.push({id:'v'+v,label:(i===0?'折衷 ':'採用 ')+f.f(v),rule:f.r(v)}));
   }else[...new Set(vs)].forEach(v=>o.push({id:'o'+v,label:'採用「'+v+'」',rule:f.r(v)}));
   (f.ex||[{id:'x1',label:'每月輪流以不同室友的習慣為準',rule:`「${f.l}」每月輪流以不同室友的習慣為準`}]).forEach(e=>o.push(e));
-  ((R().cus||{})[f.id]||[]).forEach((t,i)=>o.push({id:'c'+i,label:'自訂：'+t,rule:t}));
+  ((R().cus||{})[f.id]||[]).forEach(c=>o.push({id:c.id,label:'自訂：'+c.t,rule:c.t}));
   return o;
 }
 function winner(f){
@@ -131,60 +184,73 @@ function bar(){
 
 /* ===== 步驟 1 ===== */
 const gen=()=>{const c='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let s='';for(let i=0;i<6;i++)s+=c[Math.floor(Math.random()*c.length)];return s};
-function create(){
-  const name=$('#rn').value.trim(),nick=$('#nk').value.trim(),size=+$('#sz').value;
+async function create(){
+  const name=$('#rn').value.trim(),nick=cleanName($('#nk').value),size=+$('#sz').value;
   if(!name||!nick)return toast('宿舍名稱和暱稱都要填喔');
-  let code=gen();while(DB.rooms[code])code=gen();
-  DB.rooms[code]={name,size,code,members:[newMem(nick)],votes:{},fin:{},cus:{},sigs:{}};
-  DB.cur=code;DB.me=nick;step=2;save();render();
+  toast('建立中…');
+  try{
+    let code,t=0;do{code=gen();t++}while((await fb('rooms/'+code))&&t<5);
+    await fb('rooms/'+code,'PUT',{name,size,code,host:nick,created:Date.now(),members:{[nick]:newMem(nick)}});
+    DB.cur=code;DB.me=nick;step=2;save();lastJ='';await pull(true);render();scrollTo(0,0);
+  }catch(e){errToast(e)}
 }
-function join(){
-  const code=$('#jc').value.trim().toUpperCase(),nick=$('#jn').value.trim();
-  if(!DB.rooms[code])return toast('找不到這個邀請碼（資料存在同一瀏覽器內）');
-  if(!nick)return toast('請輸入你的暱稱');
-  const r=DB.rooms[code];
-  if(!r.members.some(m=>m.name===nick)){if(r.members.length>=r.size)return toast('房間已經滿囉');r.members.push(newMem(nick))}
-  DB.cur=code;DB.me=nick;step=2;save();render();
+async function join(){
+  const code=$('#jc').value.trim().toUpperCase(),nick=cleanName($('#jn').value);
+  if(code.length!==6||!nick)return toast('請輸入 6 碼邀請碼與暱稱');
+  toast('加入中…');
+  try{
+    const raw=await fb('rooms/'+code);
+    if(!raw)return toast('找不到這個邀請碼，請確認是否輸入正確');
+    const ms=raw.members||{};
+    if(!ms[nick]){if(Object.keys(ms).length>=raw.size)return toast('房間已經滿囉');await fb(`rooms/${code}/members/${nick}`,'PUT',newMem(nick))}
+    DB.cur=code;DB.me=nick;step=2;save();lastJ='';await pull(true);render();scrollTo(0,0);
+  }catch(e){errToast(e)}
 }
+function setBase(){
+  const u=$('#bu').value.trim().replace(/\/+$/,'');
+  if(!/^https:\/\//.test(u))return toast('網址要以 https:// 開頭');
+  DB.base=u;netErr='';probe().then(ok=>{toast(ok?'連線成功':'仍無法連線');render()});
+}
+const banner=()=>netErr==='rules'?`<div class="card text-sm" style="background:#FBE3DF">🔒 找到資料庫了，但規則不允許讀寫。請到 Firebase Console → Realtime Database → 規則，改成<br><code class="text-xs">{"rules":{".read":true,".write":true}}</code><br>按「發布」後重新整理。</div>`:netErr==='url'?`<div class="card text-sm" style="background:#FBE3DF">找不到資料庫。請貼上 Realtime Database 資料頁最上方的網址（例：https://xxx-default-rtdb.firebaseio.com）<input id="bu" class="inp my-2" placeholder="https://..."><button class="btn g" onclick="setBase()">連線測試</button></div>`:'';
 function copyText(t,msg){
   (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove()}).finally?.(()=>{});
   toast(msg||'已複製');
 }
 const copyCode=()=>copyText(location.href.split('#')[0]+'#'+R().code+'\n邀請碼：'+R().code,'已複製邀請連結與代碼');
-function leave(){if(confirm('離開目前房間？（資料仍保留在瀏覽器）')){DB.cur=null;step=1;save();render()}}
+function leave(){if(confirm('離開目前房間？（房間資料仍保留在雲端，可用邀請碼再加入）')){DB.cur=null;ROOM=null;lastJ='';step=1;save();render()}}
 function s1(){
   const hash=location.hash.slice(1).toUpperCase();
-  if(roomOK()){const r=R();return `<div class="card"><div class="text-sm opacity-60">目前的宿舍</div><h2 class="!text-xl">${esc(r.name)}</h2>
+  if(roomOK()){const r=R();return banner()+`<div class="card"><div class="text-sm opacity-60">目前的宿舍</div><h2 class="!text-xl">${esc(r.name)}</h2>
    <div class="rounded-2xl bg-[#E4EDDF] p-4 text-center my-3"><div class="text-xs opacity-60">邀請碼</div><div class="text-3xl font-black tracking-[.3em]">${r.code}</div></div>
    <button class="btn g mb-2" onclick="copyCode()">📋 一鍵複製邀請連結/代碼</button>
    <div class="text-sm mb-2">室友（${r.members.length}/${r.size}）：${r.members.map(m=>`<span class="tag mr-1">${esc(m.name)}${m.done?' ✓':''}</span>`).join('')}</div>
    <button class="btn mb-2" onclick="go(2)">下一步：填寫我的習慣</button><button class="text-sm underline opacity-60 w-full" onclick="leave()">離開 / 換一個房間</button></div>`}
   if(hash.length===6)tab='join';
-  return `<div class="card"><h2 class="!text-xl">先有個窩，才有公約 🏠</h2><p class="text-sm opacity-70 mb-3">建立宿舍空間，再把邀請碼丟進群組，大家一起填。</p>
+  return banner()+`<div class="card"><h2 class="!text-xl">先有個窩，才有公約 🏠</h2><p class="text-sm opacity-70 mb-3">建立宿舍空間，再把邀請碼丟進群組，大家一起填。</p>
   <div class="flex gap-2 mb-3"><button class="chip flex-1 ${tab==='create'?'on':''}" onclick="tab='create';render()">建立新宿舍</button><button class="chip flex-1 ${tab==='join'?'on':''}" onclick="tab='join';render()">輸入邀請碼加入</button></div>
   ${tab==='create'?`<input id="rn" class="inp mb-2" placeholder="宿舍名稱（例：男一舍 302 房）"><select id="sz" class="inp mb-2">${[2,3,4,5,6].map(n=>`<option value="${n}" ${n===3?'selected':''}>預計 ${n} 人</option>`).join('')}</select><input id="nk" class="inp mb-3" placeholder="你的暱稱"><button class="btn" onclick="create()">建立宿舍並產生邀請碼</button>`
   :`<input id="jc" class="inp mb-2 uppercase tracking-widest" maxlength="6" placeholder="6 碼邀請碼" value="${hash.length===6?hash:''}"><input id="jn" class="inp mb-3" placeholder="你的暱稱"><button class="btn" onclick="join()">加入宿舍</button>`}</div>`;
 }
 
 /* ===== 步驟 2 ===== */
-const setO=(id,v)=>{ME().a[id]=v;save();keep()};
-const setR=(id,v,el)=>{ME().a[id]=+v;el.parentNode.querySelector('b').textContent=FM[id].f(+v);save()};
-const togMine=x=>{const m=ME();m.mines=m.mines.includes(x)?m.mines.filter(y=>y!==x):[...m.mines,x];save();keep()};
+const setO=(id,v)=>{edit(m=>m.a[id]=v);keep()};
+const setR=(id,v,el)=>{edit(m=>m.a[id]=+v);el.parentNode.querySelector('b').textContent=FM[id].f(+v)};
+const togMine=x=>{edit(m=>{m.mines=m.mines.includes(x)?m.mines.filter(y=>y!==x):[...m.mines,x]});keep()};
 function submit(){
   const m=ME(),miss=F.find(f=>m.a[f.id]===null);
   if(miss)return toast('還沒選：'+miss.l);
-  m.done=true;save();toast('已送出，等室友們一起填吧！');render();scrollTo(0,0);
+  edit(x=>x.done=true);flush();toast('已送出，等室友們一起填吧！');render();scrollTo(0,0);
 }
 function s2(){
   if(!roomOK())return s1();
   const m=ME();
-  return `<div class="card"><div class="text-sm opacity-60">現在是 <b>${esc(m.name)}</b> 的視角${m.done?'（已送出，可修改後再送出）':''}</div></div>`+
+  return `<div class="card"><div class="text-sm opacity-60">現在是 <b>${esc(m.name)}</b> 的視角${m.done?'（已送出，可修改後再送出）':''}</div><div id="sync" class="text-xs mt-2">${syncHtml()}</div></div>`+
   Object.keys(G).map(g=>`<div class="card"><h2>${G[g]}</h2>${F.filter(f=>f.g===g).map(f=>`<div class="mb-4"><div class="text-sm font-bold mb-1">${f.l}</div>${f.t==='r'
    ?`<div class="flex items-center gap-3"><input type="range" min="${f.min}" max="${f.max}" step="${f.step}" value="${m.a[f.id]}" oninput="setR('${f.id}',this.value,this)"><b class="min-w-[72px] text-right text-[#E8913F]">${f.f(m.a[f.id])}</b></div>`
    :f.opts.map(o=>`<button class="chip ${m.a[f.id]===o?'on':''}" onclick="setO('${f.id}','${o}')">${o}</button>`).join('')}</div>`).join('')}
-   <textarea class="inp" rows="2" placeholder="補充說明（選填）" onchange="ME().n['${g}']=this.value;save()">${esc(m.n[g]||'')}</textarea></div>`).join('')+
+   <textarea class="inp" rows="2" placeholder="補充說明（選填）" onchange="edit(m=>m.n['${g}']=this.value)">${esc(m.n[g]||'')}</textarea></div>`).join('')+
   `<div class="card"><h2>⚠️ 地雷與底線</h2><div class="mb-2">${MINES.map(x=>`<button class="chip ${m.mines.includes(x)?'on':''}" onclick="togMine('${x}')">${x}</button>`).join('')}</div>
-   <textarea class="inp" rows="2" placeholder="還有其他不能碰的地雷嗎？" onchange="ME().txt=this.value;save()">${esc(m.txt)}</textarea></div>
+   <textarea class="inp" rows="2" placeholder="還有其他不能碰的地雷嗎？" onchange="edit(m=>m.txt=this.value)">${esc(m.txt)}</textarea></div>
    <button class="btn mb-2" onclick="submit()">${m.done?'更新我的答案':'送出我的問卷'}</button>
    <button class="btn g" onclick="go(3)">看團體彙整 →（已送出 ${done().length}/${R().size} 人）</button>`;
 }
@@ -204,9 +270,15 @@ function s3(){
 }
 
 /* ===== 步驟 4 ===== */
-function vote(fid,oid){const r=R();(r.votes[fid]=r.votes[fid]||{})[DB.me]=oid;delete r.fin[fid];save();keep()}
-function pin(fid,oid){R().fin[fid]=oid;save();keep()}
-function addCus(fid,i){const t=$('#cu'+i).value.trim();if(!t)return;const r=R();(r.cus[fid]=r.cus[fid]||[]).push(t);save();keep()}
+function vote(fid,oid){
+  const r=R();(r.votes[fid]=r.votes[fid]||{})[DB.me]=oid;delete r.fin[fid];lastW=Date.now();keep();
+  fb(`rooms/${r.code}/votes/${fid}/${DB.me}`,'PUT',oid).then(()=>fb(`rooms/${r.code}/fin/${fid}`,'DELETE')).catch(errToast);
+}
+function pin(fid,oid){R().fin[fid]=oid;lastW=Date.now();keep();fb(`rooms/${R().code}/fin/${fid}`,'PUT',oid).catch(errToast)}
+async function addCus(fid,i){
+  const e=$('#cu'+i),t=e.value.trim();if(!t)return;e.value='';
+  try{await fb(`rooms/${R().code}/cus/${fid}`,'POST',t);lastJ='';await pull(true)}catch(x){errToast(x)}
+}
 function s4(){
   const a=analyze(),r=R(),host=r.members[0].name===DB.me;
   const left=a.conf.filter(f=>!winner(f)).length;
@@ -250,27 +322,43 @@ function s5(){
 }
 function dl(){html2canvas($('#poster'),{scale:2,backgroundColor:'#F6F1E6'}).then(c=>{const a=document.createElement('a');a.href=c.toDataURL('image/png');a.download=R().name+'-宿舍公約.png';a.click()}).catch(()=>toast('產圖失敗，請改用複製文字版'))}
 function initPad(){
-  const c=$('#pad');if(!c)return;const x=c.getContext('2d');x.lineWidth=4;x.lineCap='round';x.strokeStyle='#33402F';let d=false;
+  padDirty=false;const c=$('#pad');if(!c)return;const x=c.getContext('2d');x.lineWidth=4;x.lineCap='round';x.strokeStyle='#33402F';let d=false;
   const p=e=>{const b=c.getBoundingClientRect();return[(e.clientX-b.left)*c.width/b.width,(e.clientY-b.top)*c.height/b.height]};
-  c.onpointerdown=e=>{d=true;const[a,b]=p(e);x.beginPath();x.moveTo(a,b);c.setPointerCapture(e.pointerId)};
+  c.onpointerdown=e=>{d=true;padDirty=true;const[a,b]=p(e);x.beginPath();x.moveTo(a,b);c.setPointerCapture(e.pointerId)};
   c.onpointermove=e=>{if(!d)return;const[a,b]=p(e);x.lineTo(a,b);x.stroke()};
   c.onpointerup=()=>d=false;
 }
 const padClear=()=>{const c=$('#pad');c.getContext('2d').clearRect(0,0,c.width,c.height)};
 function padName(){padClear();const c=$('#pad'),x=c.getContext('2d');x.font='italic 80px "Brush Script MT",cursive,serif';x.fillStyle='#33402F';x.textAlign='center';x.fillText(signAs,c.width/2,c.height/2+25)}
-function padSave(){R().sigs[signAs]=$('#pad').toDataURL('image/png');save();keep();toast(signAs+' 簽好了 ✍️')}
+function padSave(){const u=$('#pad').toDataURL('image/png');R().sigs[signAs]=u;padDirty=false;lastW=Date.now();keep();toast(signAs+' 簽好了 ✍️');fb(`rooms/${R().code}/sigs/${signAs}`,'PUT',u).catch(errToast)}
 
 /* ===== 展示小幫手 ===== */
-function addDemo(){
-  const r=R();if(!r)return;
-  Object.entries(PRE).forEach(([n,p])=>{let m=r.members.find(x=>x.name===n);if(!m){if(r.members.length>=r.size)r.size=r.members.length+1;m=newMem(n);r.members.push(m)}Object.assign(m,{a:{...p.a},mines:[...p.mines],txt:p.txt,done:true})});
-  const me=ME();if(!me.done){Object.assign(me.a,{sleep:24,wake:8,light:2,temp:25,acMode:'睡前定時',bill:'平均分攤',trash:'兩天一次',tidy:3,duty:'願意輪值',friend:'需報備',over:'需事先同意',call:'戴耳機/出去講'});me.done=true}
-  save();toast('已加入阿凱、小美並送出問卷');render();
+async function addDemo(){
+  try{
+    const code=R().code;
+    for(const [n,p] of Object.entries(PRE))await fb(`rooms/${code}/members/${n}`,'PUT',Object.assign(newMem(n),{a:{...p.a},mines:[...p.mines],txt:p.txt,done:true}));
+    const me=ME();
+    if(!me.done){Object.assign(me.a,{sleep:24,wake:8,light:2,temp:25,acMode:'睡前定時',bill:'平均分攤',trash:'兩天一次',tidy:3,duty:'願意輪值',friend:'需報備',over:'需事先同意',call:'戴耳機/出去講'});me.done=true;await fb(`rooms/${code}/members/${me.name}`,'PUT',me)}
+    const n=new Set([...R().members.map(m=>m.name),...Object.keys(PRE)]).size;
+    if(n>R().size)await fb(`rooms/${code}/size`,'PUT',n);
+    lastJ='';await pull(true);toast('已加入阿凱、小美並送出問卷');
+  }catch(e){errToast(e)}
 }
-function autoVote(){
-  const r=R();analyze().conf.forEach(f=>{const o=options(f);r.votes[f.id]=r.votes[f.id]||{};r.members.forEach(m=>{if(m.done&&!r.votes[f.id][m.name])r.votes[f.id][m.name]=o[0].id})});
-  save();toast('其他室友都投給折衷方案了');render();
+async function autoVote(){
+  try{
+    const code=R().code;
+    await Promise.all(analyze().conf.map(f=>{const o=options(f),v=R().votes[f.id]||{},add={};R().members.forEach(m=>{if(m.done&&!v[m.name])add[m.name]=o[0].id});return Object.keys(add).length?fb(`rooms/${code}/votes/${f.id}`,'PATCH',add):null}));
+    lastJ='';await pull(true);toast('其他室友都投給折衷方案了');
+  }catch(e){errToast(e)}
 }
+async function demoRoom(){
+  try{
+    let code=gen();
+    await fb('rooms/'+code,'PUT',{name:'男一舍 302 房',size:3,code,host:'小安',created:Date.now(),members:{'小安':newMem('小安')}});
+    DB.cur=code;DB.me='小安';step=2;save();lastJ='';await pull(true);render();
+  }catch(e){errToast(e)}
+}
+function wipe(){if(confirm('離開房間並清除本機設定？（雲端資料不會刪除）')){LS.d('rp2');DB={cur:null,me:null,step:1,base:DB.base};ROOM=null;step=1;lastJ='';render()}}
 function demoPanel(){
   if(!demo)return `<button onclick="demo=true;render()" class="fixed right-3 bottom-3 w-11 h-11 rounded-full bg-[#33402F]/80 text-white text-lg z-40" style="margin-bottom:env(safe-area-inset-bottom)">🎬</button>`;
   const r=roomOK()?R():null;
@@ -278,19 +366,30 @@ function demoPanel(){
    ${r?`<button class="w-full bg-white/15 rounded-xl py-2 mb-2" onclick="addDemo()">一鍵加入 2 位室友並送出問卷</button>
    <select class="w-full text-black rounded-xl p-2 mb-2" onchange="DB.me=this.value;save();render()">${r.members.map(m=>`<option ${m.name===DB.me?'selected':''}>${esc(m.name)}</option>`).join('')}</select>
    <button class="w-full bg-white/15 rounded-xl py-2 mb-2" onclick="autoVote()">模擬其他室友投票</button>`:
-   `<button class="w-full bg-white/15 rounded-xl py-2 mb-2" onclick="DB.rooms.DEMO01={name:'男一舍 302 房',size:3,code:'DEMO01',members:[newMem('小安')],votes:{},fin:{},cus:{},sigs:{}};DB.cur='DEMO01';DB.me='小安';step=2;save();render()">建立示範房間（男一舍 302）</button>`}
-   <button class="w-full bg-[#E8913F] rounded-xl py-2" onclick="if(confirm('清除所有資料？')){LS.d('rp');DB={rooms:{}};DB.cur=null;step=1;render()}">重置所有資料</button></div>`;
+   `<button class="w-full bg-white/15 rounded-xl py-2 mb-2" onclick="demoRoom()">建立示範房間（男一舍 302）</button>`}
+   <button class="w-full bg-[#E8913F] rounded-xl py-2" onclick="wipe()">離開房間 / 清除本機設定</button></div>`;
 }
 
 /* ===== 主渲染 ===== */
 function render(){
   save();
-  const head=`<div class="flex items-center justify-between mb-3"><div><div class="text-xl font-black">RoomiePact</div><div class="text-xs opacity-60">室友公約生成器${roomOK()?'・'+esc(R().name):''}</div></div><div class="text-2xl">🛋️</div></div>`;
-  $('#app').innerHTML=head+bar()+[s1,s2,s3,s4,s5][step-1]()+demoPanel();
-  if(step===5)initPad();
+  const vals={};document.querySelectorAll('#app input[id],#app textarea[id],#app select[id]').forEach(e=>vals[e.id]=e.value);
+  const af=document.activeElement&&document.activeElement.id;
+  const ok=roomOK();
+  const head=`<div class="flex items-center justify-between mb-3"><div><div class="text-xl font-black">RoomiePact</div><div class="text-xs opacity-60">室友公約生成器${ok?'・'+esc(R().name):''}</div></div><div class="text-right"><div class="text-2xl leading-none">🛋️</div><div id="st" class="text-[11px] opacity-70">${statusTxt()}</div></div></div>`;
+  const fn=ok?[s1,s2,s3,s4,s5][step-1]:s1;
+  $('#app').innerHTML=head+(ok?bar():'')+fn()+demoPanel();
+  Object.entries(vals).forEach(([k,v])=>{const e=document.getElementById(k);if(e&&v)e.value=v});
+  if(af){const e=document.getElementById(af);if(e&&e.focus)e.focus()}
+  if(ok&&step===5)initPad();
 }
-if(step>1&&!roomOK())step=1;
 render();
+(async()=>{
+  if(DB.cur){await pull(true);render()}
+  else{const ok=await probe();if(!ok)render();else updStatus()}
+})();
+setInterval(pull,2500);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)pull(true)});
 </script>
 </body>
 </html>
