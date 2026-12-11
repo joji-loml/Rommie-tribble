@@ -30,8 +30,11 @@ canvas{touch-action:none}
 </style>
 </head>
 <body>
-<div id="app" class="max-w-md mx-auto px-4 pt-4 pb-28"></div>
+<div id="app" class="max-w-md mx-auto px-4 pt-4 pb-28"><div style="padding:24px;text-align:center;opacity:.6">載入中…</div></div>
 <div id="toast" class="fixed left-1/2 -translate-x-1/2 bottom-24 bg-[#33402F] text-white text-sm rounded-full px-4 py-2 opacity-0 transition-opacity pointer-events-none z-50"></div>
+<script>
+window.onerror=function(m,u,l){var e=document.getElementById('app');if(e)e.innerHTML='<div style="padding:16px;color:#a33;font-size:14px">頁面載入發生錯誤：'+m+'（第 '+l+' 行）<br>請把這段文字貼給我。</div>'};
+</script>
 <script>
 /* ===== PWA：動態 manifest 與圖示 ===== */
 (function(){
@@ -67,9 +70,11 @@ const PRE={
 };
 
 /* ===== 狀態 ===== */
-let DB=JSON.parse(localStorage.getItem('rp')||'{"rooms":{}}');
+const LS={g(k){try{return localStorage.getItem(k)}catch(e){return this.m[k]||null}},s(k,v){try{localStorage.setItem(k,v)}catch(e){this.m[k]=v}},d(k){try{localStorage.removeItem(k)}catch(e){delete this.m[k]}},m:{}};
+let DB;try{DB=JSON.parse(LS.g('rp')||'{"rooms":{}}')}catch(e){DB={rooms:{}}}
+if(!DB||!DB.rooms)DB={rooms:{}};
 let step=DB.step||1,tab='create',demo=false,signAs=null;
-const save=()=>{DB.step=step;localStorage.setItem('rp',JSON.stringify(DB))};
+const save=()=>{DB.step=step;LS.s('rp',JSON.stringify(DB))};
 const R=()=>DB.rooms[DB.cur];
 const ME=()=>R().members.find(m=>m.name===DB.me);
 const $=s=>document.querySelector(s);
@@ -205,11 +210,11 @@ function addCus(fid,i){const t=$('#cu'+i).value.trim();if(!t)return;const r=R();
 function s4(){
   const a=analyze(),r=R(),host=r.members[0].name===DB.me;
   const left=a.conf.filter(f=>!winner(f)).length;
-  return `<div class="card text-sm">目前以 <b>${esc(DB.me)}</b> 的身分投票；過半數同意即通過。${host?'你是房主，平手時可「拍板」。':''}</div>`+
+  return `<div class="card text-sm">目前以 <b>${esc(DB.me)}</b> 的身分投票；過半數同意即通過。${host?'你是房主，平手時可「拍板」。':''}</div>`+(
   a.conf.map((f,i)=>{const w=winner(f),v=r.votes[f.id]||{};
    return `<div class="card ${w?'border-[#7E9F7A]':''}"><div class="flex justify-between items-center mb-1"><h2 class="!mb-0">${f.l}</h2><span class="tag" style="${w?'background:#E4EDDF;color:#33402F':''}">${w?'✅ 已通過':'投票中'}</span></div><div class="text-xs mb-2 opacity-70">${who(f)}</div>
    ${options(f).map(o=>{const vs=Object.entries(v).filter(([,x])=>x===o.id).map(([n])=>n);return `<div class="flex items-center gap-2 mb-2"><button class="chip !m-0 flex-1 text-left !rounded-2xl ${v[DB.me]===o.id?'on':''} ${w===o.id?'!border-[#E8913F]':''}" onclick="vote('${f.id}','${o.id}')">${esc(o.label)}${vs.length?`<div class="text-xs opacity-80">${vs.length} 票：${vs.map(esc).join('、')}</div>`:''}</button>${host&&!w?`<button class="text-xs underline" onclick="pin('${f.id}','${o.id}')">👑拍板</button>`:''}</div>`}).join('')}
-   <div class="flex gap-2"><input id="cu${i}" class="inp !py-2 !text-sm" placeholder="自訂折衷方案…"><button class="btn g !w-auto !py-2" onclick="addCus('${f.id}',${i})">新增</button></div></div>`}).join('')||'<div class="card">沒有需要協調的項目 🎉</div>'}
+   <div class="flex gap-2"><input id="cu${i}" class="inp !py-2 !text-sm" placeholder="自訂折衷方案…"><button class="btn g !w-auto !py-2" onclick="addCus('${f.id}',${i})">新增</button></div></div>`}).join('')||'<div class="card">沒有需要協調的項目 🎉</div>')+`
   <button class="btn" onclick="go(5)" ${left?'disabled':''}>${left?`還有 ${left} 項未達共識`:'全部搞定，生成公約 →'}</button>`;
 }
 
@@ -274,7 +279,7 @@ function demoPanel(){
    <select class="w-full text-black rounded-xl p-2 mb-2" onchange="DB.me=this.value;save();render()">${r.members.map(m=>`<option ${m.name===DB.me?'selected':''}>${esc(m.name)}</option>`).join('')}</select>
    <button class="w-full bg-white/15 rounded-xl py-2 mb-2" onclick="autoVote()">模擬其他室友投票</button>`:
    `<button class="w-full bg-white/15 rounded-xl py-2 mb-2" onclick="DB.rooms.DEMO01={name:'男一舍 302 房',size:3,code:'DEMO01',members:[newMem('小安')],votes:{},fin:{},cus:{},sigs:{}};DB.cur='DEMO01';DB.me='小安';step=2;save();render()">建立示範房間（男一舍 302）</button>`}
-   <button class="w-full bg-[#E8913F] rounded-xl py-2" onclick="if(confirm('清除所有資料？')){localStorage.removeItem('rp');DB={rooms:{}};step=1;render()}">重置所有資料</button></div>`;
+   <button class="w-full bg-[#E8913F] rounded-xl py-2" onclick="if(confirm('清除所有資料？')){LS.d('rp');DB={rooms:{}};DB.cur=null;step=1;render()}">重置所有資料</button></div>`;
 }
 
 /* ===== 主渲染 ===== */
