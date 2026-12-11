@@ -1,0 +1,291 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="RoomiePact">
+<meta name="theme-color" content="#F6F1E6">
+<title>RoomiePact 室友公約生成器</title>
+<link rel="manifest" id="mf"><link rel="apple-touch-icon" id="ati">
+<script src="https://cdn.tailwindcss.com"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+<style>
+:root{--bg:#F6F1E6;--ink:#33402F;--sage:#7E9F7A;--sage2:#E4EDDF;--org:#E8913F;--org2:#FCE9D3;--line:#E3DBC8}
+html,body{background:var(--bg);color:var(--ink);font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;-webkit-tap-highlight-color:transparent}
+body{padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+.card{background:#fffdf8;border:1px solid var(--line);border-radius:22px;padding:16px;margin-bottom:14px}
+.chip{border:1.5px solid var(--line);background:#fff;border-radius:999px;padding:8px 14px;font-size:14px;margin:0 6px 8px 0}
+.chip.on{background:var(--sage);border-color:var(--sage);color:#fff;font-weight:700}
+.btn{background:var(--org);color:#fff;font-weight:700;border-radius:16px;padding:12px 18px;width:100%}
+.btn.g{background:var(--sage2);color:var(--ink)}
+.btn:disabled{opacity:.4}
+.inp{width:100%;border:1.5px solid var(--line);border-radius:14px;padding:11px 13px;background:#fff;font-size:16px}
+input[type=range]{width:100%;accent-color:var(--org)}
+h2{font-weight:800;font-size:17px;margin-bottom:8px}
+.tag{font-size:12px;border-radius:999px;padding:2px 9px;background:var(--org2);color:#9a5a17}
+canvas{touch-action:none}
+</style>
+</head>
+<body>
+<div id="app" class="max-w-md mx-auto px-4 pt-4 pb-28"></div>
+<div id="toast" class="fixed left-1/2 -translate-x-1/2 bottom-24 bg-[#33402F] text-white text-sm rounded-full px-4 py-2 opacity-0 transition-opacity pointer-events-none z-50"></div>
+<script>
+/* ===== PWA：動態 manifest 與圖示 ===== */
+(function(){
+  const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="110" fill="#7E9F7A"/><path d="M256 120 112 240h40v140h208V240h40z" fill="#F6F1E6"/><rect x="226" y="290" width="60" height="90" rx="12" fill="#E8913F"/></svg>`;
+  const icon="data:image/svg+xml;charset=utf-8,"+encodeURIComponent(svg);
+  const mf={name:"RoomiePact 室友公約生成器",short_name:"RoomiePact",start_url:".",display:"standalone",background_color:"#F6F1E6",theme_color:"#F6F1E6",icons:[{src:icon,sizes:"512x512",type:"image/svg+xml",purpose:"any"}]};
+  document.getElementById('mf').href="data:application/manifest+json,"+encodeURIComponent(JSON.stringify(mf));
+  const im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=c.height=180;c.getContext('2d').drawImage(im,0,0,180,180);document.getElementById('ati').href=c.toDataURL('image/png')};im.src=icon;
+})();
+
+/* ===== 題目定義 ===== */
+const G={sleep:'🌙 作息與睡眠',ac:'❄️ 冷氣與電費',clean:'🧹 環境與衛生',guest:'🚪 訪客與隱私'};
+const hm=v=>`${String(v%24).padStart(2,'0')}:00`;
+const F=[
+ {id:'sleep',g:'sleep',l:'幾點睡覺',t:'r',min:21,max:27,step:1,th:2,def:24,f:hm,r:v=>`每晚 ${hm(v)} 後進入安靜時間，說話與音量放輕`},
+ {id:'wake',g:'sleep',l:'幾點起床',t:'r',min:5,max:11,step:1,th:2,def:8,f:v=>`${v}:00`,r:v=>`早上 ${v}:00 前避免大聲吵鬧與吹風機轟炸`},
+ {id:'light',g:'sleep',l:'淺眠程度（怕光/怕吵）',t:'r',min:1,max:3,step:1,th:2,def:2,f:v=>['','睡得沉','有點淺眠','超級淺眠'][v],r:v=>v>=2?'夜間使用小夜燈或桌燈，輕聲開關門':'夜間不特別限制燈光'},
+ {id:'temp',g:'ac',l:'可接受的冷氣溫度',t:'r',min:22,max:28,step:.5,th:2,def:25,f:v=>v+'°C',r:v=>`冷氣設定 ${v}°C`,ex:[{id:'x1',label:'折衷 25.5°C + 電風扇',rule:'冷氣設定 25.5°C 並搭配電風扇輔助'},{id:'x2',label:'睡前定時 4 小時',rule:'冷氣睡前開啟，4 小時後自動關閉'}]},
+ {id:'acMode',g:'ac',l:'開冷氣時機',t:'o',opts:['睡前定時','吹整晚','熱到才開'],r:v=>`冷氣使用方式：${v}`},
+ {id:'bill',g:'ac',l:'電費分攤方式',t:'o',opts:['平均分攤','依用電度數','冷氣另計'],r:v=>`電費採「${v}」`},
+ {id:'trash',g:'clean',l:'垃圾清理頻率',t:'o',opts:['每天','兩天一次','每週一次'],r:v=>`垃圾清理：${v}（輪流負責）`},
+ {id:'tidy',g:'clean',l:'個人區域整潔度',t:'r',min:1,max:5,step:1,th:2,def:3,f:v=>['','很隨性','普通偏亂','普通','算整齊','超愛乾淨'][v],r:v=>`個人區域維持「${['','很隨性','普通偏亂','普通','算整齊','超愛乾淨'][v]}」，公共區域不堆放私人物品`},
+ {id:'duty',g:'clean',l:'廁所/公共區輪值意願',t:'o',opts:['願意輪值','偶爾可以','不太想'],r:v=>`廁所與公共區域每週輪值（意願：${v}）`},
+ {id:'friend',g:'guest',l:'帶朋友回宿舍',t:'o',opts:['歡迎','需報備','不接受'],r:v=>`朋友來訪：${v}`},
+ {id:'over',g:'guest',l:'帶伴侶/朋友過夜',t:'o',opts:['可以過夜','需事先同意','不可以'],r:v=>`訪客過夜：${v}`},
+ {id:'call',g:'guest',l:'房內講電話/開麥打遊戲',t:'o',opts:['戴耳機/出去講','小聲可以','沒意見'],r:v=>`通話與開麥：${v}`}
+];
+const FM=Object.fromEntries(F.map(f=>[f.id,f]));
+const MINES=['未經同意拿東西','不戴耳機看影片','半夜開大燈','衣服/餐具堆著不洗','突然帶人回來','公共區域亂放私人物品','吃味道很重的食物'];
+const PRE={
+ '阿凱':{a:{sleep:26,wake:10,light:1,temp:24,acMode:'吹整晚',bill:'依用電度數',trash:'每週一次',tidy:2,duty:'偶爾可以',friend:'歡迎',over:'可以過夜',call:'小聲可以'},mines:['不戴耳機看影片','半夜開大燈'],txt:'打遊戲時偶爾會大聲，請見諒'},
+ '小美':{a:{sleep:23,wake:7,light:3,temp:27,acMode:'睡前定時',bill:'平均分攤',trash:'每天',tidy:5,duty:'願意輪值',friend:'需報備',over:'需事先同意',call:'戴耳機/出去講'},mines:['未經同意拿東西','不戴耳機看影片'],txt:'我很怕冷也很淺眠'}
+};
+
+/* ===== 狀態 ===== */
+let DB=JSON.parse(localStorage.getItem('rp')||'{"rooms":{}}');
+let step=DB.step||1,tab='create',demo=false,signAs=null;
+const save=()=>{DB.step=step;localStorage.setItem('rp',JSON.stringify(DB))};
+const R=()=>DB.rooms[DB.cur];
+const ME=()=>R().members.find(m=>m.name===DB.me);
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const toast=t=>{const e=$('#toast');e.textContent=t;e.style.opacity=1;setTimeout(()=>e.style.opacity=0,1800)};
+const keep=()=>{const y=scrollY;render();scrollTo(0,y)};
+const defAns=()=>{const a={};F.forEach(f=>a[f.id]=f.t==='r'?f.def:null);return a};
+const newMem=n=>({name:n,a:defAns(),n:{},mines:[],txt:'',done:false});
+const roomOK=()=>!!(DB.cur&&R());
+const done=()=>R().members.filter(m=>m.done);
+
+/* ===== 比對引擎 ===== */
+function analyze(){
+  const ms=done(),cons=[],conf=[];
+  F.forEach(f=>{
+    const vs=ms.map(m=>m.a[f.id]);let bad,val;
+    if(f.t==='r'){bad=Math.max(...vs)-Math.min(...vs)>=f.th;val=Math.round(vs.reduce((a,b)=>a+b,0)/vs.length/f.step)*f.step}
+    else{bad=new Set(vs).size>1;val=vs[0]}
+    (bad?conf:cons).push(bad?f:{f,val});
+  });
+  const mines={};ms.forEach(m=>{m.mines.forEach(x=>(mines[x]=mines[x]||[]).push(m.name));(m.txt||'').trim()&&((mines['✍️ '+m.txt.trim()]=[m.name]))});
+  return{ms,cons,conf,mines};
+}
+function options(f){
+  const ms=done(),vs=ms.map(m=>m.a[f.id]);let o=[];
+  if(f.t==='r'){
+    const mid=Math.round(vs.reduce((a,b)=>a+b,0)/vs.length/f.step)*f.step;
+    [mid,Math.min(...vs),Math.max(...vs)].filter((v,i,a)=>a.indexOf(v)===i).forEach((v,i)=>o.push({id:'v'+v,label:(i===0?'折衷 ':'採用 ')+f.f(v),rule:f.r(v)}));
+  }else[...new Set(vs)].forEach(v=>o.push({id:'o'+v,label:'採用「'+v+'」',rule:f.r(v)}));
+  (f.ex||[{id:'x1',label:'每月輪流以不同室友的習慣為準',rule:`「${f.l}」每月輪流以不同室友的習慣為準`}]).forEach(e=>o.push(e));
+  ((R().cus||{})[f.id]||[]).forEach((t,i)=>o.push({id:'c'+i,label:'自訂：'+t,rule:t}));
+  return o;
+}
+function winner(f){
+  const r=R(),n=done().length,v=(r.votes||{})[f.id]||{},cnt={};
+  Object.values(v).forEach(x=>cnt[x]=(cnt[x]||0)+1);
+  const fin=(r.fin||{})[f.id];if(fin)return fin;
+  const top=Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0];
+  return top&&top[1]*2>n?top[0]:null;
+}
+
+/* ===== 導覽 ===== */
+function go(n){
+  if(n>=2&&!roomOK())return toast('先建立或加入宿舍吧');
+  if(n>=3&&done().length<2)return toast('至少要 2 位室友送出問卷喔');
+  if(n>=4&&analyze().conf.length===0&&n===4){step=4;save();return render()}
+  if(n>=5&&analyze().conf.some(f=>!winner(f)))return toast('還有衝突項目沒達成共識');
+  step=n;save();render();scrollTo(0,0);
+}
+function bar(){
+  const L=['空間','習慣','彙整','協商','公約'];
+  return `<div class="flex items-center justify-between mb-4">${L.map((t,i)=>`<button onclick="go(${i+1})" class="flex-1 text-center"><div class="mx-auto w-8 h-8 rounded-full grid place-items-center text-sm font-bold ${i+1<=step?'bg-[#7E9F7A] text-white':'bg-[#E3DBC8] text-[#8a8570]'} ${i+1===step?'ring-4 ring-[#E8913F]/30':''}">${i+1<step?'✓':i+1}</div><div class="text-xs mt-1 ${i+1===step?'font-bold':'opacity-60'}">${t}</div></button>`).join('')}</div>`;
+}
+
+/* ===== 步驟 1 ===== */
+const gen=()=>{const c='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';let s='';for(let i=0;i<6;i++)s+=c[Math.floor(Math.random()*c.length)];return s};
+function create(){
+  const name=$('#rn').value.trim(),nick=$('#nk').value.trim(),size=+$('#sz').value;
+  if(!name||!nick)return toast('宿舍名稱和暱稱都要填喔');
+  let code=gen();while(DB.rooms[code])code=gen();
+  DB.rooms[code]={name,size,code,members:[newMem(nick)],votes:{},fin:{},cus:{},sigs:{}};
+  DB.cur=code;DB.me=nick;step=2;save();render();
+}
+function join(){
+  const code=$('#jc').value.trim().toUpperCase(),nick=$('#jn').value.trim();
+  if(!DB.rooms[code])return toast('找不到這個邀請碼（資料存在同一瀏覽器內）');
+  if(!nick)return toast('請輸入你的暱稱');
+  const r=DB.rooms[code];
+  if(!r.members.some(m=>m.name===nick)){if(r.members.length>=r.size)return toast('房間已經滿囉');r.members.push(newMem(nick))}
+  DB.cur=code;DB.me=nick;step=2;save();render();
+}
+function copyText(t,msg){
+  (navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{const a=document.createElement('textarea');a.value=t;document.body.appendChild(a);a.select();document.execCommand('copy');a.remove()}).finally?.(()=>{});
+  toast(msg||'已複製');
+}
+const copyCode=()=>copyText(location.href.split('#')[0]+'#'+R().code+'\n邀請碼：'+R().code,'已複製邀請連結與代碼');
+function leave(){if(confirm('離開目前房間？（資料仍保留在瀏覽器）')){DB.cur=null;step=1;save();render()}}
+function s1(){
+  const hash=location.hash.slice(1).toUpperCase();
+  if(roomOK()){const r=R();return `<div class="card"><div class="text-sm opacity-60">目前的宿舍</div><h2 class="!text-xl">${esc(r.name)}</h2>
+   <div class="rounded-2xl bg-[#E4EDDF] p-4 text-center my-3"><div class="text-xs opacity-60">邀請碼</div><div class="text-3xl font-black tracking-[.3em]">${r.code}</div></div>
+   <button class="btn g mb-2" onclick="copyCode()">📋 一鍵複製邀請連結/代碼</button>
+   <div class="text-sm mb-2">室友（${r.members.length}/${r.size}）：${r.members.map(m=>`<span class="tag mr-1">${esc(m.name)}${m.done?' ✓':''}</span>`).join('')}</div>
+   <button class="btn mb-2" onclick="go(2)">下一步：填寫我的習慣</button><button class="text-sm underline opacity-60 w-full" onclick="leave()">離開 / 換一個房間</button></div>`}
+  if(hash.length===6)tab='join';
+  return `<div class="card"><h2 class="!text-xl">先有個窩，才有公約 🏠</h2><p class="text-sm opacity-70 mb-3">建立宿舍空間，再把邀請碼丟進群組，大家一起填。</p>
+  <div class="flex gap-2 mb-3"><button class="chip flex-1 ${tab==='create'?'on':''}" onclick="tab='create';render()">建立新宿舍</button><button class="chip flex-1 ${tab==='join'?'on':''}" onclick="tab='join';render()">輸入邀請碼加入</button></div>
+  ${tab==='create'?`<input id="rn" class="inp mb-2" placeholder="宿舍名稱（例：男一舍 302 房）"><select id="sz" class="inp mb-2">${[2,3,4,5,6].map(n=>`<option value="${n}" ${n===3?'selected':''}>預計 ${n} 人</option>`).join('')}</select><input id="nk" class="inp mb-3" placeholder="你的暱稱"><button class="btn" onclick="create()">建立宿舍並產生邀請碼</button>`
+  :`<input id="jc" class="inp mb-2 uppercase tracking-widest" maxlength="6" placeholder="6 碼邀請碼" value="${hash.length===6?hash:''}"><input id="jn" class="inp mb-3" placeholder="你的暱稱"><button class="btn" onclick="join()">加入宿舍</button>`}</div>`;
+}
+
+/* ===== 步驟 2 ===== */
+const setO=(id,v)=>{ME().a[id]=v;save();keep()};
+const setR=(id,v,el)=>{ME().a[id]=+v;el.parentNode.querySelector('b').textContent=FM[id].f(+v);save()};
+const togMine=x=>{const m=ME();m.mines=m.mines.includes(x)?m.mines.filter(y=>y!==x):[...m.mines,x];save();keep()};
+function submit(){
+  const m=ME(),miss=F.find(f=>m.a[f.id]===null);
+  if(miss)return toast('還沒選：'+miss.l);
+  m.done=true;save();toast('已送出，等室友們一起填吧！');render();scrollTo(0,0);
+}
+function s2(){
+  if(!roomOK())return s1();
+  const m=ME();
+  return `<div class="card"><div class="text-sm opacity-60">現在是 <b>${esc(m.name)}</b> 的視角${m.done?'（已送出，可修改後再送出）':''}</div></div>`+
+  Object.keys(G).map(g=>`<div class="card"><h2>${G[g]}</h2>${F.filter(f=>f.g===g).map(f=>`<div class="mb-4"><div class="text-sm font-bold mb-1">${f.l}</div>${f.t==='r'
+   ?`<div class="flex items-center gap-3"><input type="range" min="${f.min}" max="${f.max}" step="${f.step}" value="${m.a[f.id]}" oninput="setR('${f.id}',this.value,this)"><b class="min-w-[72px] text-right text-[#E8913F]">${f.f(m.a[f.id])}</b></div>`
+   :f.opts.map(o=>`<button class="chip ${m.a[f.id]===o?'on':''}" onclick="setO('${f.id}','${o}')">${o}</button>`).join('')}</div>`).join('')}
+   <textarea class="inp" rows="2" placeholder="補充說明（選填）" onchange="ME().n['${g}']=this.value;save()">${esc(m.n[g]||'')}</textarea></div>`).join('')+
+  `<div class="card"><h2>⚠️ 地雷與底線</h2><div class="mb-2">${MINES.map(x=>`<button class="chip ${m.mines.includes(x)?'on':''}" onclick="togMine('${x}')">${x}</button>`).join('')}</div>
+   <textarea class="inp" rows="2" placeholder="還有其他不能碰的地雷嗎？" onchange="ME().txt=this.value;save()">${esc(m.txt)}</textarea></div>
+   <button class="btn mb-2" onclick="submit()">${m.done?'更新我的答案':'送出我的問卷'}</button>
+   <button class="btn g" onclick="go(3)">看團體彙整 →（已送出 ${done().length}/${R().size} 人）</button>`;
+}
+
+/* ===== 步驟 3 ===== */
+const who=f=>R().members.filter(m=>m.done).map(m=>`${esc(m.name)}：<b>${f.f?f.f(m.a[f.id]):m.a[f.id]}</b>`).join('　');
+function s3(){
+  const a=analyze(),pend=R().members.filter(m=>!m.done);
+  return `${pend.length?`<div class="card text-sm">⏳ 還在等：${pend.map(m=>esc(m.name)).join('、')}（之後送出會自動更新）</div>`:''}
+  <div class="card" style="background:#E4EDDF"><h2>🟢 完美共識（${a.cons.length}）</h2>${a.cons.map(c=>`<div class="text-sm py-1.5 border-b border-[#cfdcc9] last:border-0">${c.f.r(c.val)}</div>`).join('')||'<div class="text-sm opacity-60">目前沒有完全一致的項目，慢慢協調吧</div>'}</div>
+  <div class="card" style="background:#FFF4DC"><h2>🟡 需要協調（${a.conf.length}）</h2>${a.conf.map(f=>{
+    const vs=a.ms.map(m=>m.a[f.id]);let note='';
+    if(f.t==='r'){const mn=a.ms.find(m=>m.a[f.id]===Math.min(...vs)),mx=a.ms.find(m=>m.a[f.id]===Math.max(...vs));note=`<div class="text-xs mt-1 text-[#9a5a17]">落差最大：${esc(mn.name)}（${f.f(mn.a[f.id])}）↔ ${esc(mx.name)}（${f.f(mx.a[f.id])}）</div>`}
+    return `<div class="py-2 border-b border-[#f0dcae] last:border-0"><div class="font-bold text-sm">${f.l}</div><div class="text-sm">${who(f)}</div>${note}</div>`}).join('')||'<div class="text-sm opacity-60">太棒了，沒有需要協調的項目！</div>'}</div>
+  <div class="card" style="background:#FBE3DF"><h2>🔴 各自底線</h2>${Object.entries(a.mines).map(([k,v])=>`<div class="text-sm py-1">${esc(k)} <span class="tag">${v.map(esc).join('、')}</span></div>`).join('')||'<div class="text-sm opacity-60">大家都很好相處～</div>'}</div>
+  <button class="btn mb-2" onclick="go(4)">${a.conf.length?'去協商投票':'直接生成公約'}</button><button class="btn g" onclick="go(2)">← 回去改答案</button>`;
+}
+
+/* ===== 步驟 4 ===== */
+function vote(fid,oid){const r=R();(r.votes[fid]=r.votes[fid]||{})[DB.me]=oid;delete r.fin[fid];save();keep()}
+function pin(fid,oid){R().fin[fid]=oid;save();keep()}
+function addCus(fid,i){const t=$('#cu'+i).value.trim();if(!t)return;const r=R();(r.cus[fid]=r.cus[fid]||[]).push(t);save();keep()}
+function s4(){
+  const a=analyze(),r=R(),host=r.members[0].name===DB.me;
+  const left=a.conf.filter(f=>!winner(f)).length;
+  return `<div class="card text-sm">目前以 <b>${esc(DB.me)}</b> 的身分投票；過半數同意即通過。${host?'你是房主，平手時可「拍板」。':''}</div>`+
+  a.conf.map((f,i)=>{const w=winner(f),v=r.votes[f.id]||{};
+   return `<div class="card ${w?'border-[#7E9F7A]':''}"><div class="flex justify-between items-center mb-1"><h2 class="!mb-0">${f.l}</h2><span class="tag" style="${w?'background:#E4EDDF;color:#33402F':''}">${w?'✅ 已通過':'投票中'}</span></div><div class="text-xs mb-2 opacity-70">${who(f)}</div>
+   ${options(f).map(o=>{const vs=Object.entries(v).filter(([,x])=>x===o.id).map(([n])=>n);return `<div class="flex items-center gap-2 mb-2"><button class="chip !m-0 flex-1 text-left !rounded-2xl ${v[DB.me]===o.id?'on':''} ${w===o.id?'!border-[#E8913F]':''}" onclick="vote('${f.id}','${o.id}')">${esc(o.label)}${vs.length?`<div class="text-xs opacity-80">${vs.length} 票：${vs.map(esc).join('、')}</div>`:''}</button>${host&&!w?`<button class="text-xs underline" onclick="pin('${f.id}','${o.id}')">👑拍板</button>`:''}</div>`}).join('')}
+   <div class="flex gap-2"><input id="cu${i}" class="inp !py-2 !text-sm" placeholder="自訂折衷方案…"><button class="btn g !w-auto !py-2" onclick="addCus('${f.id}',${i})">新增</button></div></div>`}).join('')||'<div class="card">沒有需要協調的項目 🎉</div>'}
+  <button class="btn" onclick="go(5)" ${left?'disabled':''}>${left?`還有 ${left} 項未達共識`:'全部搞定，生成公約 →'}</button>`;
+}
+
+/* ===== 步驟 5 ===== */
+function rules(){
+  const a=analyze(),out=[];
+  a.cons.forEach(c=>out.push({g:c.f.g,t:c.f.r(c.val)}));
+  a.conf.forEach(f=>{const w=winner(f),o=options(f).find(x=>x.id===w);if(o)out.push({g:f.g,t:o.rule})});
+  const order=Object.keys(G);out.sort((x,y)=>order.indexOf(x.g)-order.indexOf(y.g));
+  return{out,mines:a.mines};
+}
+const dateStr=()=>new Date().toLocaleDateString('zh-TW',{year:'numeric',month:'long',day:'numeric'});
+function pactText(){
+  const r=R(),{out,mines}=rules();let n=0;
+  let t=`📜《${r.name} 宿舍生活公約》\n日期：${dateStr()}\n`;
+  Object.keys(G).forEach(g=>{const l=out.filter(x=>x.g===g);if(l.length)t+=`\n${G[g]}\n`+l.map(x=>`${++n}. ${x.t}`).join('\n')+'\n'});
+  const mk=Object.entries(mines);if(mk.length)t+=`\n🔴 彼此的底線，請互相尊重\n`+mk.map(([k,v])=>`・${k.replace('✍️ ','')}（${v.join('、')}）`).join('\n')+'\n';
+  return t+`\n✍️ 簽署人：${r.members.filter(m=>m.done).map(m=>m.name).join('、')}`;
+}
+function s5(){
+  const r=R(),{out,mines}=rules();let n=0;
+  const poster=`<div id="poster" style="background:#FBF8F0;border-radius:24px;padding:22px;border:3px solid #7E9F7A;outline:6px solid #FBF8F0;box-shadow:0 0 0 7px #E8913F55 inset">
+   <div style="text-align:center"><div style="font-size:30px">🏡</div><div style="font-size:22px;font-weight:900;letter-spacing:.08em">宿舍生活公約</div><div style="font-size:15px;font-weight:700;color:#E8913F;margin-top:2px">${esc(r.name)}</div><div style="font-size:12px;opacity:.6">${dateStr()}</div></div>
+   ${Object.keys(G).map(g=>{const l=out.filter(x=>x.g===g);return l.length?`<div style="margin-top:14px"><div style="font-weight:800;font-size:14px;color:#5d7f59;border-bottom:2px dashed #cfdcc9;padding-bottom:3px;margin-bottom:5px">${G[g]}</div>${l.map(x=>`<div style="font-size:13.5px;line-height:1.6;padding:2px 0 2px 24px;position:relative"><b style="position:absolute;left:0;color:#E8913F">${++n}.</b>${esc(x.t)}</div>`).join('')}</div>`:''}).join('')}
+   ${Object.keys(mines).length?`<div style="margin-top:14px;background:#FBE3DF;border-radius:14px;padding:10px"><div style="font-weight:800;font-size:14px;margin-bottom:4px">🔴 彼此的底線，請互相尊重</div>${Object.entries(mines).map(([k,v])=>`<div style="font-size:13px;line-height:1.6">・${esc(k.replace('✍️ ',''))}<span style="opacity:.6">（${v.map(esc).join('、')}）</span></div>`).join('')}</div>`:''}
+   <div style="margin-top:16px;font-weight:800;font-size:14px">✍️ 室友簽名</div>
+   <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:6px">${r.members.filter(m=>m.done).map(m=>`<div style="border-bottom:1.5px solid #33402F;height:64px;display:flex;align-items:flex-end;justify-content:center;position:relative">${r.sigs[m.name]?`<img src="${r.sigs[m.name]}" style="height:60px;max-width:100%">`:''}<span style="position:absolute;right:0;bottom:-18px;font-size:11px;opacity:.6">${esc(m.name)}</span></div>`).join('')}</div><div style="height:16px"></div></div>`;
+  signAs=signAs&&r.members.some(m=>m.name===signAs)?signAs:DB.me;
+  return poster+`<div class="card mt-4"><h2>簽名板</h2><select class="inp mb-2" onchange="signAs=this.value;render()">${r.members.filter(m=>m.done).map(m=>`<option ${m.name===signAs?'selected':''}>${esc(m.name)}</option>`).join('')}</select>
+   <canvas id="pad" width="600" height="220" class="w-full rounded-2xl bg-white border border-[#E3DBC8]"></canvas>
+   <div class="grid grid-cols-3 gap-2 mt-2"><button class="btn g !px-1 !text-sm" onclick="padClear()">清除</button><button class="btn g !px-1 !text-sm" onclick="padName()">用名字簽</button><button class="btn !px-1 !text-sm" onclick="padSave()">儲存簽名</button></div></div>
+   <button class="btn mb-2" onclick="dl()">⬇️ 下載公約圖片 (PNG)</button><button class="btn g mb-2" onclick="copyText(pactText(),'已複製文字版公約，貼到 LINE 吧')">📋 複製文字版公約</button><button class="btn g" onclick="go(4)">← 回去調整</button>`;
+}
+function dl(){html2canvas($('#poster'),{scale:2,backgroundColor:'#F6F1E6'}).then(c=>{const a=document.createElement('a');a.href=c.toDataURL('image/png');a.download=R().name+'-宿舍公約.png';a.click()}).catch(()=>toast('產圖失敗，請改用複製文字版'))}
+function initPad(){
+  const c=$('#pad');if(!c)return;const x=c.getContext('2d');x.lineWidth=4;x.lineCap='round';x.strokeStyle='#33402F';let d=false;
+  const p=e=>{const b=c.getBoundingClientRect();return[(e.clientX-b.left)*c.width/b.width,(e.clientY-b.top)*c.height/b.height]};
+  c.onpointerdown=e=>{d=true;const[a,b]=p(e);x.beginPath();x.moveTo(a,b);c.setPointerCapture(e.pointerId)};
+  c.onpointermove=e=>{if(!d)return;const[a,b]=p(e);x.lineTo(a,b);x.stroke()};
+  c.onpointerup=()=>d=false;
+}
+const padClear=()=>{const c=$('#pad');c.getContext('2d').clearRect(0,0,c.width,c.height)};
+function padName(){padClear();const c=$('#pad'),x=c.getContext('2d');x.font='italic 80px "Brush Script MT",cursive,serif';x.fillStyle='#33402F';x.textAlign='center';x.fillText(signAs,c.width/2,c.height/2+25)}
+function padSave(){R().sigs[signAs]=$('#pad').toDataURL('image/png');save();keep();toast(signAs+' 簽好了 ✍️')}
+
+/* ===== 展示小幫手 ===== */
+function addDemo(){
+  const r=R();if(!r)return;
+  Object.entries(PRE).forEach(([n,p])=>{let m=r.members.find(x=>x.name===n);if(!m){if(r.members.length>=r.size)r.size=r.members.length+1;m=newMem(n);r.members.push(m)}Object.assign(m,{a:{...p.a},mines:[...p.mines],txt:p.txt,done:true})});
+  const me=ME();if(!me.done){Object.assign(me.a,{sleep:24,wake:8,light:2,temp:25,acMode:'睡前定時',bill:'平均分攤',trash:'兩天一次',tidy:3,duty:'願意輪值',friend:'需報備',over:'需事先同意',call:'戴耳機/出去講'});me.done=true}
+  save();toast('已加入阿凱、小美並送出問卷');render();
+}
+function autoVote(){
+  const r=R();analyze().conf.forEach(f=>{const o=options(f);r.votes[f.id]=r.votes[f.id]||{};r.members.forEach(m=>{if(m.done&&!r.votes[f.id][m.name])r.votes[f.id][m.name]=o[0].id})});
+  save();toast('其他室友都投給折衷方案了');render();
+}
+function demoPanel(){
+  if(!demo)return `<button onclick="demo=true;render()" class="fixed right-3 bottom-3 w-11 h-11 rounded-full bg-[#33402F]/80 text-white text-lg z-40" style="margin-bottom:env(safe-area-inset-bottom)">🎬</button>`;
+  const r=roomOK()?R():null;
+  return `<div class="fixed right-3 bottom-3 left-3 max-w-sm ml-auto bg-[#33402F] text-white rounded-2xl p-3 z-40 text-sm" style="margin-bottom:env(safe-area-inset-bottom)"><div class="flex justify-between mb-2"><b>🎬 展示小幫手</b><button onclick="demo=false;render()">✕</button></div>
+   ${r?`<button class="w-full bg-white/15 rounded-xl py-2 mb-2" onclick="addDemo()">一鍵加入 2 位室友並送出問卷</button>
+   <select class="w-full text-black rounded-xl p-2 mb-2" onchange="DB.me=this.value;save();render()">${r.members.map(m=>`<option ${m.name===DB.me?'selected':''}>${esc(m.name)}</option>`).join('')}</select>
+   <button class="w-full bg-white/15 rounded-xl py-2 mb-2" onclick="autoVote()">模擬其他室友投票</button>`:
+   `<button class="w-full bg-white/15 rounded-xl py-2 mb-2" onclick="DB.rooms.DEMO01={name:'男一舍 302 房',size:3,code:'DEMO01',members:[newMem('小安')],votes:{},fin:{},cus:{},sigs:{}};DB.cur='DEMO01';DB.me='小安';step=2;save();render()">建立示範房間（男一舍 302）</button>`}
+   <button class="w-full bg-[#E8913F] rounded-xl py-2" onclick="if(confirm('清除所有資料？')){localStorage.removeItem('rp');DB={rooms:{}};step=1;render()}">重置所有資料</button></div>`;
+}
+
+/* ===== 主渲染 ===== */
+function render(){
+  save();
+  const head=`<div class="flex items-center justify-between mb-3"><div><div class="text-xl font-black">RoomiePact</div><div class="text-xs opacity-60">室友公約生成器${roomOK()?'・'+esc(R().name):''}</div></div><div class="text-2xl">🛋️</div></div>`;
+  $('#app').innerHTML=head+bar()+[s1,s2,s3,s4,s5][step-1]()+demoPanel();
+  if(step===5)initPad();
+}
+if(step>1&&!roomOK())step=1;
+render();
+</script>
+</body>
+</html>
